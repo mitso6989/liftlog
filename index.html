@@ -441,21 +441,45 @@ const train = type => () => {
   const a = S.active && getS(S.active);
   if (a) h += `<div class="card hi"><div><b>${esc(a.name)}</b><div class="muted">In progress · <span id="elapsed"></span></div></div><button class="btn pri" onclick="go('session',{id:'${a.id}'})">Continue</button></div>`;
   else h += `<button class="btn wide" onclick="A.start(null,null,'${type}')">Start empty ${TYPES[type].toLowerCase()} workout</button>`;
-  const last = {};
-  for (const s of S.sessions) if (!last[s.name] || s.date > last[s.name]) last[s.name] = s.date;
-  const used = r => r.workouts.reduce((m, w) => (last[w.name] || '') > m ? last[w.name] : m, '');
+  const lastOf = lastUsed(), sort = S.settings.wsort || 'last';
+  const used = r => r.workouts.reduce((m, w) => lastOf(w) > m ? lastOf(w) : m, '');
   const rs = S.routines.filter(r => (r.type || 'lift') === type).sort((a, b) => used(b).localeCompare(used(a)));
   if (!rs.length) h += `<div class="card muted">No ${TYPES[type].toLowerCase()} routines yet. <a style="color:var(--ac)" onclick="A.newRoutine('${type}')">Make one</a>, name the days whatever you like, and they show up here so you can start with one tap.</div>`;
-  for (const r of rs) {
-    if (!r.workouts.length) continue;
-    h += `<div class="sec">${esc(r.name)}</div>`;
-    for (const w of r.workouts) h += `<div class="row" onclick="go('workout',{rid:'${r.id}',wid:'${w.id}'})"><div><b>${esc(w.name)}</b><div class="muted clamp">${w.items.length ? esc(w.items.map(i => ex(i.exId).name).join(', ')) : 'No exercises yet'}</div></div><span class="go">›</span></div>`;
+  else h += `<div class="seg">${[['last', 'Last used'], ['routine', 'By routine'], ['az', 'A–Z']].map(([k, l]) => `<button class="${sort === k ? 'on' : ''}" onclick="A.set('wsort','${k}')">${l}</button>`).join('')}</div>`;
+  const row = (r, w, showRoutine) => {
+    const d = lastOf(w);
+    return `<div class="row" onclick="go('workout',{rid:'${r.id}',wid:'${w.id}'})"><div><b>${esc(w.name)}</b><div class="muted">${showRoutine ? esc(r.name) + ' · ' : ''}${d ? 'last ' + ago(d) : 'never done'}</div><div class="muted clamp">${w.items.length ? esc(w.items.map(i => ex(i.exId).name).join(', ')) : 'No exercises yet'}</div></div><span class="go">›</span></div>`;
+  };
+  if (sort === 'routine') {
+    for (const r of rs) {
+      if (!r.workouts.length) continue;
+      h += `<div class="sec">${esc(r.name)}</div>`;
+      for (const w of r.workouts) h += row(r, w, false);
+    }
+  } else {
+    const all = rs.flatMap(r => r.workouts.map(w => ({ r, w })));
+    all.sort(sort === 'az' ? (a, b) => a.w.name.localeCompare(b.w.name) : (a, b) => lastOf(b.w).localeCompare(lastOf(a.w)) || a.w.name.localeCompare(b.w.name));
+    for (const { r, w } of all) h += row(r, w, true);
   }
   const recent = S.sessions.filter(s => s.id !== S.active && (s.type || 'lift') === type).sort((x, y) => sortKey(x) < sortKey(y) ? 1 : -1).slice(0, 5);
   if (recent.length) { h += `<div class="sec">Recent</div>`; for (const s of recent) h += sessRow(s); }
   return h + '</main>';
 };
 V.lift = train('lift'); V.iso = train('iso'); V.cardio = train('cardio');
+// date a routine day was last done: by the day it was started from, or by name for older/imported workouts
+function lastUsed() {
+  const byW = {}, byName = {};
+  for (const s of S.sessions) {
+    if (s.id === S.active) continue;
+    if (s.wid) { if ((byW[s.wid] || '') < s.date) byW[s.wid] = s.date; }
+    else if ((byName[s.name] || '') < s.date) byName[s.name] = s.date;
+  }
+  return w => { const a = byW[w.id] || '', b = byName[w.name] || ''; return a > b ? a : b; };
+}
+function ago(date) {
+  const days = Math.round((new Date(today() + 'T12:00') - new Date(date + 'T12:00')) / 864e5);
+  return days <= 0 ? 'today' : days === 1 ? 'yesterday' : days < 14 ? days + ' days ago' : fmtDate(date);
+}
 function sessRow(s) {
   const n = s.entries.filter(e => e.sets.some(x => x.done)).length;
   return `<div class="row" onclick="go('session',{id:'${s.id}'})"><div><b>${esc(s.name)}${tag(s.type)}</b><div class="muted">${fmtDate(s.date)} · ${n} exercise${n === 1 ? '' : 's'}${s.cal != null ? ' · ' + Math.round(s.cal) + ' kcal' : ''}</div></div><span class="go">›</span></div>`;
@@ -753,6 +777,7 @@ const A = {
     const r = rid && S.routines.find(r => r.id === rid), w = r && r.workouts.find(w => w.id === wid);
     type = r ? (r.type || 'lift') : (type || 'lift');
     const s = { id: uid(), name: w ? w.name : TYPES[type] + ' workout', type, date: today(), start: Date.now(), entries: w ? w.items.map(it => newEntry(it.exId, it.sets)) : [] };
+    if (w) { s.rid = r.id; s.wid = w.id; }
     S.sessions.push(s); S.active = s.id; S.settings.mode = type; save();
     stack = [{ v: type }]; go('session', { id: s.id });
   },
